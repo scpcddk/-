@@ -1,11 +1,11 @@
 # 学生选课与成绩管理系统｜API 接口设计（第一版完整详尽草案）
 
 > **文件路径**：`docs/API接口设计.md`  
-> **文档版本**：V1.2 草案｜2026-11-23（同步 CHG-073～CHG-085）  
-> **需求基线**：`docs/需求与业务规则.md`（CHG-001～CHG-085 的最终有效规则）  
+> **文档版本**：V1.3 草案｜2026-11-23（同步 CHG-086～CHG-093、TD-01～TD-11）  
+> **需求基线**：`docs/需求与业务规则.md`（CHG-001～CHG-093 的最终有效规则）  
 > **配套文件**：`docs/数据库设计.md`、`docs/项目总计划书.md`、`docs/变更记录.md`  
 > **当前状态**：**接口方案已起草，尚未通过正式设计评审，接口未编码、未联调、未测试**。  
-> **使用说明**：本文件是可复制、可审阅的 API 契约候选稿；业务约束来自已确认需求，URL、字段名、枚举英文值、身份令牌方式、HTTP 返回码等属于**可调整的接口设计建议**，不得把这些技术细节误记为用户已经逐项批准。
+> **使用说明**：本文件是可复制、可审阅的 API 契约候选稿；业务约束来自已确认需求，URL、字段名、枚举英文值、认证方式、HTTP 返回码等属于**可调整的接口设计建议**，不得把这些技术细节误记为用户已经逐项批准。
 
 ---
 
@@ -37,15 +37,15 @@
 | 项目 | 本文候选方案 | 已确认的业务边界 |
 |---|---|---|
 | API 前缀 | `/api/v1` | 将来可以版本化；具体路径非业务决策 |
-| 认证 | `Authorization: Bearer <token>` | 学生/教师/管理员必须识别身份和授权范围 |
+| 认证 | **Session + Cookie**（`HttpOnly`、`SameSite`，同源 + CSRF 防护） | 学生/教师/管理员必须识别身份和授权范围；会话不放入 URL |
 | 传输 | HTTPS；JSON `application/json` | 不可泄露敏感数据 |
 | ID | 资源以服务端生成的稳定 ID 标识 | 不以可篡改的姓名/学号做内部关联 |
 | 金额/分数 | 分数/学分 `DECIMAL(5,2)`；GPA 内部 `DECIMAL(8,6)`，展示 2 位 | 0 分合法，`null` 与 0 不同 |
 | 选课权重 | 整数点，最小 5，不要求 5 的倍数 | 已确认；不得超余额 |
 | 时间 | 使用 ISO 8601 带偏移时间戳；业务时区 `Asia/Shanghai`，DB 存 UTC | 边界一致，不依赖服务器本地时区 |
-| 列表 | `page`（从 1 开始）、`size`，有总数 | 具体上限及排序字段待实现确认 |
-| 错误格式 | 统一 JSON，含稳定 `code` | 错误不能泄露内部异常或越权资源信息 |
-| 重复写操作 | 优先以业务状态和唯一约束防重；必要时 `Idempotency-Key` | 重复扣/还权重和重复发布绝不允许 |
+| 列表 | `page`（从 1 开始）、`size`，默认 20，最大 100 | 超出上限的处理在实现评审时二选一（`INVALID_ARGUMENT` 或按 100） |
+| 错误格式 | 统一 JSON，含稳定 `code`（全大写 + 下划线） | 错误不能泄露内部异常或越权资源信息 |
+| 重复写操作 | 业务状态 + 唯一约束为主；**仅高风险写操作**使用 `Idempotency-Key` | 重复扣/还权重和重复发布绝不允许 |
 
 **规则优先级**：最终业务需求 > 已通过评审的数据库及 API 设计 > 本文候选字段命名 > 旧版计划书示例。对技术设计未决点，保持“待设计确认”，不要因这里出现示例就当成已确认校规。
 
@@ -116,7 +116,7 @@
 | `200 OK` | 查询成功或状态变更成功 | 查询权重、撤回申请、批准更正 |
 | `201 Created` | 创建资源成功 | 管理员创建教学班，学生创建报名 |
 | `400 Bad Request` | JSON 解析错误、非法参数类型 | 日期不是日期、不能解析的字段 |
-| `401 Unauthorized` | 未登录或认证无效 | 缺少有效身份令牌 |
+| `401 Unauthorized` | 未登录或认证无效 | 缺少有效会话 |
 | `403 Forbidden` | 角色、资源或身份不允许 | 教师试图更改他人教学班成绩 |
 | `404 Not Found` | 资源不存在或需隐藏资源存在性 | 不存在的报名 ID |
 | `409 Conflict` | 当前状态/业务约束不允许 | 权重不足、已过选课窗口、同课重复、非法成绩状态 |
@@ -146,15 +146,16 @@
 
 ### 1.5 枚举与展示值原则
 
-数据库/接口英文枚举均为**建议命名**；前端展示使用清楚的中文描述，不把内部状态字符串直接交给用户当文案。
+数据库/接口英文枚举统一为**全大写 + 下划线**；前端展示使用清楚的中文描述，不把内部状态字符串直接交给用户当文案。
 
 | 领域 | 建议值 | 业务含义 |
 |---|---|---|
+| 角色 | `STUDENT` / `TEACHER` / `ADMIN` | 登录身份；`activeRole` 只能是本人已授予角色 |
 | 学籍 | `NORMAL` / `SUSPENDED` / `WITHDRAWN` / `GRADUATED` | 在读/休学/退学/毕业 |
 | 学期计算态 | `PLANNED` / `IN_PROGRESS` / `FINISHED` | 待开始/进行中/已结束 |
 | 选课轮次 | `NORMAL` / `SUPPLEMENT_1` / `SUPPLEMENT_2` | 正常/第一次补选/第二次补选 |
 | 轮次结算 | `PENDING` / `SETTLING` / `SETTLED` | 未结算/结算中/已结算 |
-| 报名 | `SUBMITTED` / `WITHDRAWN` / `ACCEPTED` / `REJECTED` / `RELINQUISHED` | 待结算/撤回/获得名额/落选/主动放弃待开班名额 |
+| 报名 | `SUBMITTED` / `WITHDRAWN` / `ACCEPTED` / `REJECTED` | 待结算/撤回/获得名额/落选；**不落库 `RELINQUISHED`**，放弃由 `ACCEPTED` + 无当前名额 + 事件派生显示 |
 | 缺考/缓考申请 | `PENDING` / `APPROVED` / `REJECTED` / `WITHDRAWN` / `EXPIRED` | 待审批/已批准/已驳回/学生撤回/过期 |
 | 教学班发布 | `DRAFT` / `PUBLISHED` | 草稿/已发布；发布后冻结课表与容量 |
 | 班级开班 | `PENDING_OPENING` / `CONFIRMED` / `CANCELED` | 待开班/确认开班/最终取消；默认 `PENDING_OPENING` |
@@ -162,7 +163,7 @@
 | 普通结果 | `UNENTERED` / `NUMERIC` / `ABSENT` / `DEFERRED` | 未录/数值/缺考/缓考 |
 | 审核 | `NOT_STARTED` / `REVIEWING` / `PUBLISHED` | 未开始/审核中/已发布 |
 | 更正申请 | `PENDING` / `REJECTED` / `APPROVED` / `WITHDRAWN` / `EXPIRED` / `EXECUTED` | 审批生命周期 |
-| 特殊批次 | `COLLECTING` / `FROZEN` / `REVIEWING` / `EFFECTIVE` | 汇总/冻结/审核/生效 |
+| 特殊批次 | `COLLECTING` / `FROZEN` / `REVIEWING` / `EFFECTIVE` / `CANCELED` | 汇总/冻结/审核/生效/取消；仅 `COLLECTING` 可取消 |
 | 权重账户 | `NOT_GRANTED` / `ACTIVE` / `CLEARED` | 尚未发放/有效/最终清零 |
 
 特别区分：**报名 `ACCEPTED` 不必然意味着班级已 `CONFIRMED`**。接口应该同时返回报名/名额状态和班级开班状态，避免前端说“您已经正式开课”。
@@ -299,26 +300,37 @@
 }
 ```
 
-响应 `data` 候选：
+成功时服务端创建会话并通过 `Set-Cookie` 下发（示例为 `SESSION=<opaque>`，不放 URL），响应 `data` 候选：
 
 ```json
 {
-  "accessToken": "<token-redacted>",
-  "tokenType": "Bearer",
   "expiresAt": "2026-11-20T10:00:00Z",
+  "roles": ["STUDENT"],
+  "activeRole": "STUDENT",
   "principal": {
     "userId": 501,
-    "role": "STUDENT",
     "studentId": 10001,
     "displayName": "张三"
   }
 }
 ```
 
-- 登录、登出、令牌失效策略属于安全设计；第一版可先使用测试身份完成核心业务，再在阶段 5 接入真实认证。**最终交付必须有可信身份机制**。
+**`POST /api/v1/auth/switch-role`**
+
+```json
+{ "activeRole": "TEACHER" }
+```
+
+- 只能在当前账号已授予且未撤销的角色间切换；`STUDENT` 与 `TEACHER`/`ADMIN` 互斥，`TEACHER` + `ADMIN` 允许。
+- 服务端把 `activeRole` 写入会话，并在后续鉴权中使用；不接受客户端在每个请求中自行声明角色。
+- 角色切换写审计；持有 admin+teacher 的账号切到 `TEACHER` 后可执行教师业务，但不得审批/执行本人相关业务。
+
+**`POST /api/v1/auth/logout`**：销毁会话并使 Cookie 失效。
+
+- 登录、会话过期与安全策略属于安全设计；第一版先完成核心业务，再在阶段 5 接入完整认证。**最终交付必须有可信身份机制**。
 - 学籍状态 `SUSPENDED/WITHDRAWN/GRADUATED` 不等同于账号自动不可登录；符合已确认规则的非正常在读学生仍可登录查询本人历史正式成绩，不能报名或退课。
 - 不返回明文密码、密码散列或其他内部安全字段。
-- `GET /api/v1/me` 返回当前登录身份和有权限公开的本人概况，`role` 来自服务端认证上下文，不接受客户端伪造。
+- `GET /api/v1/me` 返回当前登录身份、已授予角色、`activeRole` 和有权限公开的本人概况；角色来自服务端会话，不接受客户端伪造。
 
 ### 3.2 管理员创建学生和修改学籍
 
@@ -369,7 +381,8 @@
 - `GET /admin/majors`：分页/查询专业；学生在课程浏览端可见合法专业名称，不暴露后台备注。
 - `POST /admin/teachers`：`teacherNo, name`；教师工号唯一。
 - `PATCH /admin/teachers/{teacherId}`：按可修改字段更新，不能借此绕开实际授课归属校验。
-- `POST /admin/accounts`：绑定学生/教师身份与角色，管理员创建账号。
+- `POST /admin/accounts`：绑定学生/教师身份并授予角色（`STUDENT`，或 `TEACHER`/`ADMIN`），管理员创建账号。
+- `POST /admin/accounts/{accountId}/roles`：授予或撤销角色；`STUDENT` 与 `TEACHER`/`ADMIN` 互斥，冲突返回 `ROLE_ASSIGNMENT_CONFLICT`；变更写审计。
 - `PATCH /admin/accounts/{accountId}/status`：控制可登录与否；若锁定账号，学生不能绕过权限访问业务接口。
 
 这些接口的具体字段长度、密码初始化/重置机制与管理员身份数据结构属于**安全和数据库设计阶段**。不要把“示例账号创建”当成允许提交明文密码入库。
@@ -791,7 +804,8 @@
 ```json
 {
   "enrollmentId": 8101,
-  "status": "RELINQUISHED",
+  "applicationStatus": "ACCEPTED",
+  "seatRelinquished": true,
   "seatReleased": true,
   "refundedPoints": 40,
   "availablePointsAfter": 100,
@@ -799,6 +813,7 @@
 }
 ```
 
+- 放弃不产生 `RELINQUISHED` 落库状态：申请仍为 `ACCEPTED`，当前名额删除，另有 `PENDING_SEAT_RELINQUISHED` 事件；`seatRelinquished` 仅由查询派生，用于展示。
 - 已确认开班名额拒绝该操作；只能按普通退课处理。
 - 放弃后可在同一轮或后续轮重新报名；重复放弃不得重复返还。
 - 班级仍保持待开班，不因人数下降自动取消；若班级最终取消，已放弃名额不再二次返还。
@@ -830,6 +845,7 @@
 8. 已经结算的教学班，重试不得再次随机、再次录取、再次退回权重。
 9. 结算不应擅自修改班级课表、教师、课程学分或成绩信息。
 10. 任何时间点都必须满足 `有效已录取人数 <= 最大容量`，且容量仍为正偶数。
+11. 按申请逐条写入 `round_settlement_item`（`bidPoints / tieBreakValue / rankNo / resultStatus`）；有效申请连续排名，失效申请不占排名；明细、汇总与 `SETTLED` 必须同一事务，重试读取旧明细。
 
 **响应 `data` 建议**：
 
@@ -1165,6 +1181,7 @@
 - 仅针对**已正式发布**的当前成绩走更正流程；普通未发布草稿不应走这里。
 - 同一学生×原教学班在同一时刻至多有一条待审或已批准未执行的活动更正申请；并发请求必须防重。
 - 申请创建、审批等待期间，学生正式成绩和 GPA **不变化**。
+- 普通成绩更正直接指定目标最终分；特殊考试成绩更正只能指定目标**原始分**，最终分由系统重算，见 §8.8。
 
 ### 8.4 教师撤回待审核申请
 
@@ -1240,10 +1257,50 @@
 
 **不建议暴露**学生或教师可直接调用的“延长授权到期时间”“跳过管理员批准”接口。
 
+### 8.8 特殊考试最终成绩更正——原始分与最终分
+
+**`POST /api/v1/teacher/special-exam-batches/{batchId}/participants/{participantId}/corrections`**
+
+```json
+{
+  "requestedTargetRawScore": 85,
+  "reason": "复核发现特殊考试原始分登记错误"
+}
+```
+
+成功 `data`：
+
+```json
+{
+  "requestId": 9911,
+  "batchId": 12001,
+  "participantId": 3301,
+  "oldRawScore": 78,
+  "requestedTargetRawScore": 85,
+  "oldFinalScore": 60,
+  "status": "PENDING",
+  "officialScoreChanged": false
+}
+```
+
+- 只有**该批次现任负责教师**可以发起；批次必须已 `EFFECTIVE`，否则拒绝。
+- 只能申请修改**原始分**；不得直接传最终分。系统按该生 `eligibilityType` 预演最终分，供审批参考，但正式值在批准后由系统重算。
+- 同一参与者同一时刻至多一条活动更正申请；并发请求必须防重。
+- 审批沿用 `POST /api/v1/admin/grade-corrections/{requestId}/approve`，但请求体为 `approvedTargetRawScore` 与 `approvedUntil`；管理员不得直接改分。
+- 执行沿用 `POST /api/v1/teacher/grade-corrections/{requestId}/execute`；成功时在同一事务内：
+  1. 更新 `special_exam_participant.raw_score` 与 `awarded_final_score`；
+  2. 按资格类型重算最终分并更新原教学班 `current_course_result`；
+  3. 写特殊考试分数历史（raw/final 前后快照）；
+  4. 关闭申请。
+- 成功响应必须同时返回 `oldRawScore/newRawScore/oldFinalScore/newFinalScore`；**学生查询只返回最终分**。
+- 不重新启动 72 小时审核；统计、GPA 与排名按新最终分更新。
+- 第一版只支持数值原始分更正；`ABSENT`/`DEFERRED` 特殊状态之间的更正仍待确认，收到此类请求返回 `CORRECTION_SCOPE_INVALID`。
+
 ---
+
 ## 9. 特殊考试：资格、批次、名单冻结、录分和 72 小时生效
 
-### 9.1 一学期一课程一个特殊考试批次
+### 9.1 一学期一课程一个非取消批次
 
 **`POST /api/v1/admin/special-exam-batches`**
 
@@ -1272,9 +1329,19 @@
 }
 ```
 
-**已确认规则**：`semesterId + courseId` 组合最多只有一个合法特殊考试批次，不得为了个别缺席者反复创建第二批次。批次覆盖该课程不同原教学班的符合资格学生，正式结果最终回到他们各自原始课程修读关系。
+**已确认规则**：`semesterId + courseId` 组合**同时**最多只有一个**非 `CANCELED`** 批次；`CANCELED` 批次不占用唯一性，可重新创建。批次覆盖该课程不同原教学班的符合资格学生，正式结果最终回到他们各自原始课程修读关系。
 
-第一版不设计复杂考场、监考、第二批补救考试或批次撤销重建 API；不能借通用 `DELETE` 绕过唯一批次限制。
+**`POST /api/v1/admin/special-exam-batches/{batchId}/cancel`**
+
+```json
+{ "reason": "本学期该课程考试安排调整" }
+```
+
+- 仅 `COLLECTING` 状态可取消；`FROZEN` / `REVIEWING` / `EFFECTIVE` 返回 `SPECIAL_BATCH_CANCEL_NOT_ALLOWED`。
+- 取消后状态为 `CANCELED`，记录 `canceledAt`、`canceledBy`、`cancelReason`，终态不可恢复、不可录分、不可生效。
+- 取消不影响任何已生效成绩；同课程可在唯一性释放后新建批次。
+
+第一版不设计复杂考场、监考、第二批补救考试；不能借通用 `DELETE` 绕过批次状态与唯一性约束。
 
 ### 9.2 自动汇总符合资格学生
 
@@ -1381,6 +1448,8 @@
 ```
 
 **服务端必须按照资格类型计算将来可认定的最终分数**，不能相信客户端直接传入 `awardedFinalScore`。结果尚未正式生效时，只能保留草稿或拟认定结果，不改学生当前正式成绩。
+
+**原始分与最终分（CHG-091）**：录入只提交 `rawScore`；系统按资格计算 `finalScore`。两者都持久化，学生查询只返回最终分。批次生效后如需更正，只能走 §8.8，不能回到本录入接口直接改已生效分数。
 
 | 资格 | 特殊考试原始分 | 正式生效后最终课程分 | 绩点 |
 |---|---:|---:|---:|
@@ -1580,6 +1649,8 @@
 | 接口资源或动作 | 学生 | 教师 | 管理员 | 额外限定 |
 |---|---|---|---|---|
 | 登录、查看自身角色 | 自己 | 自己 | 自己 | 账号状态须有效 |
+| 切换当前角色 | 仅本人已授予角色 | 仅本人已授予角色 | 仅本人已授予角色 | 学生与教师/管理员互斥；切换写审计 |
+| 审批/执行本人相关业务 | 禁止 | 禁止 | 禁止 | 禁止自批，与当前角色无关 |
 | 本人历史正式成绩 | 允许 | 作为普通教师不可随意查询任意学生 | 按职责 | 非正常在读学生仍可查本人 |
 | 报名、撤回、退课 | 仅本人 | 禁止 | 不得通过普通入口绕规则 | 学籍正常、时间和业务条件满足 |
 | 本人权重余额及投入历史 | 仅本人 | 禁止 | 管理审计按职责 | 不能传 studentId 冒名 |
@@ -1597,8 +1668,8 @@
 
 ### 11.2 服务端权限校验顺序（建议）
 
-1. 校验调用者已经通过认证、令牌有效。
-2. 校验角色可访问该种业务 API。
+1. 校验调用者已经通过认证、会话有效。
+2. 校验会话中的 `activeRole` 可访问该种业务 API；角色必须来自服务端会话，不接受请求体自行声明。
 3. 校验具体对象归属：本人申请/成绩、本人授课班、批次当前授权。
 4. 校验学籍与目标资源的业务状态：是否正常在读、班级是否取消、成绩是否已发布。
 5. 校验学校业务时间：窗口是否开放、授权是否到期、72 小时审核是否结束。
@@ -1616,8 +1687,12 @@
 | 业务码 | 建议 HTTP | 触发情况 | 不应产生的副作用 |
 |---|---:|---|---|
 | `INVALID_ARGUMENT` | 400 | JSON 字段非法/缺失 | 不保存部分无效数据 |
-| `AUTHENTICATION_REQUIRED` | 401 | 未登录或令牌无效 | 不泄露受保护信息 |
+| `AUTHENTICATION_REQUIRED` | 401 | 未登录或会话无效 | 不泄露受保护信息 |
 | `ACCESS_DENIED` | 403 | 角色或资源归属不允许 | 不返回其他学生详情 |
+| `ROLE_NOT_GRANTED` | 403 | 切换到未授予或已撤销的角色 | 不改会话角色 |
+| `ACTIVE_ROLE_REQUIRED` | 409 | 当前账号没有可用的活跃角色 | 不执行写操作 |
+| `ROLE_ASSIGNMENT_CONFLICT` | 409 | `STUDENT` 与 `TEACHER`/`ADMIN` 冲突授予 | 不写入角色 |
+| `SELF_APPROVAL_FORBIDDEN` | 403 | 审批或执行与本人直接相关的业务 | 不改变业务状态 |
 | `RESOURCE_NOT_FOUND` | 404 | 目标资源不存在 | 不修改任何资源 |
 | `STUDENT_NOT_ENROLLED` | 409 | 非正常在读学生尝试选退课 | 不产生报名或退课 |
 | `ROUND_NOT_OPEN` | 409 | 当前轮次未开始或已截止 | 不扣权重 |
@@ -1636,13 +1711,16 @@
 | `DUPLICATE_COURSE_ENROLLMENT` | 409 | 同学期同课程已有有效目标 | 不重复报名 |
 | `ENROLLMENT_TIME_CONFLICT` | 409 | 教学周、星期、节次实际重叠 | 不扣权重 |
 | `COURSE_ELIGIBILITY_DENIED` | 409 / 403 | 专业或入学年级不符合选课要求 | 不新增有效报名 |
+| `ELIGIBILITY_CONFIG_CONFLICT` | 400 | `不限=true` 同时配置了非空范围列表 | 不保存冲突配置 |
 | `SECTION_CANCELED` | 409 | 班级最终不开 | 不接受新报名 |
 | `SECTION_CAPACITY_INVALID` | 400 | 容量非正偶数 | 不改容量 |
 | `SECTION_CAPACITY_CONFLICT` | 409 | 后续版本：容量变更低于当前有效名额 | 第一版发布后容量已冻结，不适用 |
+| `SECTION_DELETE_NOT_ALLOWED` | 409 | 教学班非 `DRAFT` 或已有报名/名额/成绩/特考记录时删除 | 不删除，不解除学期起始日冻结 |
 | `TEACHER_SCHEDULE_CONFLICT` | 409 | 教师实际教学时间冲突 | 不替换教师 |
 | `SECTION_SCHEDULE_FROZEN` | 409 | 开放后试图普通修改课表 | 不改课表 |
 | `APPLICATION_NOT_WITHDRAWABLE` | 409 | 已截止或已结算申请试图撤回 | 不返第二次权重 |
 | `ENROLLMENT_NOT_DROPPABLE` | 409 | 已过退课期、成绩已录或资源不合法 | 不退课、不释放容量 |
+| `GRADE_ENTRY_ALREADY_STARTED` | 409 | 该教学班已开始录入成绩，整班普通退课锁定 | 不退课、不清除锁定时刻 |
 | `GRADE_ENTRY_CLOSED` | 409 | 正常录分截止且无合法迟交许可 | 不写草稿 |
 | `GRADE_ENTRY_INVALID` | 400 / 409 | 分数或特殊状态组合不合法 | 不产生伪 0 分 |
 | `GRADE_REVIEW_LOCKED` | 409 | 审核中试图清空或重启审核 | 不重新计时 |
@@ -1660,6 +1738,9 @@
 | `SPECIAL_BATCH_NOT_FROZEN` | 409 | 名单未冻结就尝试录分 | 不接受结果 |
 | `SPECIAL_BATCH_NOT_READY` | 409 | 全员未录齐或审核未到期 | 不提前发布 |
 | `SPECIAL_BATCH_ACCESS_DENIED` | 403 | 教师未获该批次授权 | 不泄露/修改批次成绩 |
+| `SPECIAL_BATCH_CANCEL_NOT_ALLOWED` | 409 | 非 `COLLECTING` 批次尝试取消 | 不改变批次状态 |
+| `SPECIAL_BATCH_CANCELED` | 409 | 对已取消批次录分、冻结或生效 | 不产生成绩或状态变化 |
+| `CORRECTION_SCOPE_INVALID` | 409 | 对特殊状态之间或非数值原始分发起更正 | 不创建申请、不改成绩 |
 
 **业务码实现前要统一**：不要同一类余额不足有时返回 `INSUFFICIENT_WEIGHT`、有时变成 `ERROR_1001`；测试应能根据稳定错误码断言原因。业务异常 409 **不代表数据库必须抛异常后才处理**，可以在服务层主动抛出受控业务错误。
 
@@ -1686,19 +1767,23 @@
 | 迟交授权 | 同班授权区间不重叠 | 并发申请不能建立重叠期 |
 | 成绩更正执行 | 同一申请只能成功执行一次 | 不重复写历史版本 |
 | 特殊考试批次正式生效 | 同批次仅一份已生效版本 | 重跑不会覆盖成绩/新增历史 |
+| 成绩开始录入锁定 | `grade_entry_started_at` 条件写入（仅 NULL 时） | 只锁一次；改回未录入不清除 |
+| 删除草稿教学班 | 状态 + 无业务记录校验 + 事务 | 不得绕过冻结；删除留快照 |
+| 特殊考试批次取消 | 仅 `COLLECTING` + 状态条件更新 | 不重复取消、不误删已冻结批次 |
+| 特殊考试原始分更正 | 活动唯一 + 状态条件更新 | 不重复改分、不重复写历史 |
 
-### 13.2 `Idempotency-Key` 是什么（候选）
+### 13.2 `Idempotency-Key` 是什么（已确认只用于高风险操作）
 
-对重复风险高的创建操作，可选使用：
+仅对**高风险写操作**使用，例如报名提交、轮次结算、成绩发布、更正执行、批次生效、批次取消。普通查询、单条配置修改等不强制使用。
 
 ```http
 POST /api/v1/me/enrollment-applications
-Authorization: Bearer <token>
+Cookie: SESSION=<opaque>
 Idempotency-Key: 74b9example-client-request-001
 Content-Type: application/json
 ```
 
-同一调用者对同一业务请求在允许的重试期内重复提交同一 Key，可由服务端返回首次已提交结果；**不能将 Key 设计成可以被另一个学生复用以取得别人的资源**。Key 与请求体摘要、当前登录人、业务动作相绑定。Key 机制属于技术方案候选，第一版最终是否采用统一约束/Key 需要开发阶段评审。
+同一调用者对同一业务请求在允许的重试期内重复提交同一 Key，可由服务端返回首次已提交结果；**不能将 Key 设计成可以被另一个学生复用以取得别人的资源**。Key 与请求体摘要、当前登录人、业务动作相绑定。高风险操作使用 Key 已确认（TD-11）；其余操作不得依赖 Key 代替业务唯一性。
 
 **没有 Key 也不能发生重复扣款**：业务唯一性、状态条件、事务仍是必要保障，不能把防重全部委托客户端。
 
@@ -1965,10 +2050,15 @@ POST /me/enrollment-applications
 | D-12 | 首次实际上课日 | **已确认**：`firstClassDate`，7 个自然日 | Section 字段与退课校验 |
 | D-13 | 缺考/缓考审批 | **已确认**：五状态、考试周起点、证明、成绩联动 | 申请/审批 API 与附件 |
 | D-14 | 特殊考试“考前冻结”的考试日期 | **已确认**：`examAt` + 冻结顺序 | 批次 API 与冻结核验 |
-| D-15 | 缺考/缓考申请开放时间、教师变更后审批归属 | 审批主体为当前授课教师 | 默认学期第 1 周开放；管理员不代批 |
-| D-16 | “成绩开始录入”判定口径 | 需支持整班退课锁定 | 建议以首条非 `UNENTERED` 记录为准 |
+| D-15 | 缺考/缓考申请开放时间、教师变更后审批归属 | **已确认**：学期第 1 周开放；`PENDING` 转新教师；管理员不代批 | 申请查询按当前授课教师过滤 |
+| D-16 | “成绩开始录入”判定口径 | **已确认**：首条非 `UNENTERED` 写 `gradeEntryStartedAt` | 成绩保存事务 + 退课校验 |
+| D-17 | 特殊考试最终成绩更正 | **已确认**：负责教师申请/执行、管理员审批；改原始分重算最终分；raw/final 都保存 | §8.8 |
+| D-18 | 特殊考试批次取消与唯一性 | **已确认**：五态；仅 `COLLECTING` 可取消；非取消批次唯一 | §9.1 |
+| D-19 | 后取得资格者的权重补发 | **已确认**：有窗口补 100、不补 50；窗口全关不补 | Weight Grant API |
+| D-20 | 认证与多角色 | **已确认**：Session + Cookie；`app_user_role`；`activeRole`；禁止自批 | §3.1、§11 |
+| D-21 | 定时任务、缓存、错误码、分页、枚举 | **已确认**：`@Scheduled` + `Clock`；不缓存；全大写下划线；默认 20/最大 100 | 全局约定与任务 |
 
-以上是接口和数据库实施前应做的**技术评审问题**，不是要求继续发散十个全新业务功能；新的业务变更必须回写正式需求/变更记录。D-01～D-06、D-08、D-09、D-11～D-14 已在 2026-11-23 规则修订中确认；仍需完成 D-07、D-10、D-15、D-16 的实施细节。
+以上是接口和数据库实施前的**技术评审问题**，不是要求继续发散十个全新业务功能；新的业务变更必须回写正式需求/变更记录。D-01～D-06、D-08、D-09、D-11～D-21 已在 2026-11-23 两轮规则修订中确认；仍需完成 D-07（任务实现细节）、D-10（性能验证）。
 
 ---
 
@@ -1982,11 +2072,12 @@ POST /me/enrollment-applications
 - [x] 给出统一响应、错误码、权限、核心请求响应示例及 75 个测试场景。
 - [x] 明确技术候选方案与未决设计问题，避免未经确认地固定新业务规则。
 - [x] 2026-11-23 同步 CHG-073～CHG-085：权重/窗口/退课/审批 + 时区、特考 examAt、教学班双状态、结算再校验、精度。
+- [x] 2026-11-23 第二轮同步 CHG-086～CHG-093、TD-01～TD-11：Session/Cookie、`activeRole`、特考五态与取消、特考原始分更正、录入锁定、删班边界、补发、分页/错误码/幂等约定。
 
 ### 18.2 尚未完成的工作
 
 - [ ] 由你评审各个实际 URL、DTO 字段、状态值与对应数据库模型是否一致。
-- [ ] 处理 D-07、D-10、D-15、D-16 中影响当前接口/DDL 的必要技术决策。
+- [ ] 处理 D-07、D-10 中影响当前接口/DDL 的必要技术决策。
 - [ ] 使用 OpenAPI 3.x 把已定稿接口转成可机器校验的 schema。
 - [ ] 编写 Controller、Service、Mapper 和安全规则。
 - [ ] 使用真实 MySQL 和认证主体完成全部核心集成及并发测试。
