@@ -106,3 +106,78 @@ CREATE TABLE course_section (
     CONSTRAINT chk_course_section_first_class_date
         CHECK (schedule_release_status = 0 OR first_class_date IS NOT NULL)
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;
+
+-- 1. 系统登录账号表
+CREATE TABLE `app_user` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '账号主键ID',
+  `username` VARCHAR(64) NOT NULL COMMENT '登录账号(学号/工号/管理员账号)',
+  `password_hash` VARCHAR(255) NOT NULL COMMENT '密码哈希值',
+  `student_id` BIGINT DEFAULT NULL COMMENT '关联学生档案ID(纯管理员或教师为NULL)',
+  `teacher_id` BIGINT DEFAULT NULL COMMENT '关联教师档案ID(纯管理员或学生为NULL)',
+  `account_status` TINYINT NOT NULL DEFAULT 1 COMMENT '账号状态: 1启用 2停用',
+  `last_login_at` DATETIME(6) DEFAULT NULL COMMENT '最后登录时间(UTC)',
+  `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间(UTC)',
+  `updated_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间(UTC)',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_app_user_username` (`username`),
+  UNIQUE KEY `uk_app_user_student_id` (`student_id`),
+  UNIQUE KEY `uk_app_user_teacher_id` (`teacher_id`),
+  CONSTRAINT `fk_app_user_student` FOREIGN KEY (`student_id`) REFERENCES `student` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_app_user_teacher` FOREIGN KEY (`teacher_id`) REFERENCES `teacher` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `chk_app_user_username_not_blank` CHECK (CHAR_LENGTH(TRIM(`username`)) > 0),
+  CONSTRAINT `chk_app_user_single_profile` CHECK (`student_id` IS NULL OR `teacher_id` IS NULL),
+  CONSTRAINT `chk_app_user_account_status` CHECK (`account_status` IN (1, 2))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统登录账号表';
+
+-- 2. 账号当前有效角色授权表
+CREATE TABLE `app_user_role` (
+  `user_id` BIGINT NOT NULL COMMENT '账号ID',
+  `role_code` VARCHAR(16) NOT NULL COMMENT '角色代码: STUDENT/TEACHER/ADMIN',
+  `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '当前授权生效时间(UTC)',
+  PRIMARY KEY (`user_id`, `role_code`),
+  CONSTRAINT `fk_app_user_role_user` FOREIGN KEY (`user_id`) REFERENCES `app_user` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `chk_app_user_role_code` CHECK (CAST(`role_code` AS BINARY) IN ('STUDENT', 'TEACHER', 'ADMIN'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='账号当前有效角色表';
+
+-- 3. 账号角色授权变更流水表
+CREATE TABLE `app_user_role_log` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '流水主键ID',
+  `user_id` BIGINT NOT NULL COMMENT '被变更角色的账号ID',
+  `role_code` VARCHAR(16) NOT NULL COMMENT '角色代码: STUDENT/TEACHER/ADMIN',
+  `action` VARCHAR(16) NOT NULL COMMENT '变更动作: GRANT/REVOKE',
+  `operator_id` BIGINT DEFAULT NULL COMMENT '操作人账号ID(系统初始化脚本为NULL)',
+  `operated_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '操作时间(UTC)',
+  `reason` VARCHAR(255) NOT NULL COMMENT '授权或撤销原因(必填且非空白)',
+  PRIMARY KEY (`id`),
+  KEY `idx_role_log_user_operated` (`user_id`, `operated_at`),
+  KEY `idx_role_log_operator` (`operator_id`),
+  CONSTRAINT `fk_role_log_user` FOREIGN KEY (`user_id`) REFERENCES `app_user` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_role_log_operator` FOREIGN KEY (`operator_id`) REFERENCES `app_user` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `chk_role_log_role_code` CHECK (CAST(`role_code` AS BINARY) IN ('STUDENT', 'TEACHER', 'ADMIN')),
+  CONSTRAINT `chk_role_log_action` CHECK (CAST(`action` AS BINARY) IN ('GRANT', 'REVOKE')),
+  CONSTRAINT `chk_role_log_reason_not_blank` CHECK (CHAR_LENGTH(TRIM(`reason`)) > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='账号角色授权审计流水表';
+
+CREATE TABLE `section_meeting` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '上课时段主键ID',
+  `section_id` BIGINT NOT NULL COMMENT '所属教学班ID',
+  `day_of_week` TINYINT NOT NULL COMMENT '星期: 1周一 ~ 7周日',
+  `start_slot` SMALLINT NOT NULL COMMENT '开始节次(含, 从1开始)',
+  `end_slot` SMALLINT NOT NULL COMMENT '结束节次(不含, 左闭右开)',
+  `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间(UTC)',
+  `updated_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间(UTC)',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_section_meeting_slot` (`section_id`, `day_of_week`, `start_slot`, `end_slot`),
+  CONSTRAINT `fk_section_meeting_section` FOREIGN KEY (`section_id`) REFERENCES `course_section` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `chk_section_meeting_day` CHECK (`day_of_week` BETWEEN 1 AND 7),
+  CONSTRAINT `chk_section_meeting_slots` CHECK (`start_slot` > 0 AND `end_slot` > `start_slot`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='教学班上课时段表';
+
+CREATE TABLE `meeting_week` (
+  `meeting_id` BIGINT NOT NULL COMMENT '上课时段ID',
+  `week_no` TINYINT NOT NULL COMMENT '教学周次: 1~18',
+  `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间(UTC)',
+  PRIMARY KEY (`meeting_id`, `week_no`),
+  CONSTRAINT `fk_meeting_week_meeting` FOREIGN KEY (`meeting_id`) REFERENCES `section_meeting` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `chk_meeting_week_no` CHECK (`week_no` BETWEEN 1 AND 18)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='上课时段授课周次表';

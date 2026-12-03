@@ -1,0 +1,33 @@
+spring:
+  application:
+    name: student-course-system
+  sql:
+    init:
+      mode: never
+
+server:
+  port: 8080
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "!mysql"
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+
+---
+spring:
+  config:
+    activate:
+      on-profile: mysql
+  datasource:
+    url: "${DB_URL:jdbc:mysql://localhost:3306/course_selection_dev?connectionTimeZone=UTC}"
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      connection-init-sql: "SET time_zone = '+00:00'"
+
+mybatis-plus:
+  mapper-locations: "classpath*:mapper/**/*.xml"
