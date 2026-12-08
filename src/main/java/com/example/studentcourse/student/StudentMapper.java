@@ -1,4 +1,9 @@
 package com.example.studentcourse.student;
 
-public class StudentMapper {
+import org.apache.ibatis.annotations.Mapper;
+
+@Mapper
+public interface StudentMapper {
+
+    long countStudents();
 }
