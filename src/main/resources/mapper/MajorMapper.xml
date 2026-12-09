@@ -9,5 +9,11 @@
         from major
         where id = #{id}
     </select>
+    <select id="selectStatusByIdForUpdate" resultType="java.lang.Integer">
+        select status
+        from major
+        where id = #{id}
+        for update
+    </select>
 
 </mapper>

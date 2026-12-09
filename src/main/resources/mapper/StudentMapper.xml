@@ -9,4 +9,21 @@
         SELECT COUNT(*) FROM student
     </select>
 
+    <insert id="insert" parameterType="com.example.studentcourse.student.Student" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        insert into student(student_no,name,major_id,entry_year,enrollment_status)
+        values (#{studentNo},#{name},#{majorId},#{entryYear},#{enrollmentStatus})
+    </insert>
+
+    <select id="selectById" resultType="com.example.studentcourse.student.Student">
+        SELECT id, student_no, name, major_id, entry_year, enrollment_status
+        FROM student
+        WHERE id = #{studentId}
+    </select>
+
+    <update id="updateName">
+        UPDATE student
+        SET name = #{name}
+        WHERE id = #{studentId}
+    </update>
+
 </mapper>
