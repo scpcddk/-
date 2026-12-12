@@ -10,6 +10,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+
 @Profile("mysql")
 @Service
 @RequiredArgsConstructor
@@ -17,6 +21,8 @@ public class StudentService {
 
     private final MajorMapper majorMapper;
     private final StudentMapper studentMapper;
+    private final StudentStatusEventMapper studentStatusEventMapper;
+    private final Clock clock;
 
     @Transactional(rollbackFor = Exception.class)
     public Student createStudent(CreateStudentRequest request) {
@@ -84,5 +90,36 @@ public class StudentService {
         String name = request.getName().trim();
         studentMapper.updateName(studentId, name);
         return getStudentById(studentId);
+    }
+
+    private boolean isAllowedTransition(int oldStatus, int newStatus) {
+        return switch (oldStatus) {
+            case 1 -> newStatus == 2 || newStatus == 3 || newStatus == 4;
+            case 3 -> newStatus == 1 || newStatus == 4;
+            default -> false;
+        };
+    }
+
+    @Transactional
+    public Student changeEnrollmentStatus(Long studentId, int newStatus, String reason, Long operatorUserId) {
+        Student student = studentMapper.selectByIdForUpdate(studentId);
+        if (student == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+
+        int oldStatus = student.getEnrollmentStatus();
+        if (oldStatus == newStatus) {return student;}
+
+        if (!isAllowedTransition(oldStatus, newStatus)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "不允许该学籍状态变更");
+        }
+
+        LocalDateTime changeAt = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+        StudentStatusEvent event = new StudentStatusEvent(studentId, oldStatus, newStatus, reason,operatorUserId, changeAt);
+        studentMapper.updateEnrollmentStatus(studentId, newStatus);
+        studentStatusEventMapper.insert(event);
+
+        student.setEnrollmentStatus(newStatus);
+        return student;
     }
 }

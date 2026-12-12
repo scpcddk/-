@@ -158,6 +158,30 @@ CREATE TABLE `app_user_role_log` (
   CONSTRAINT `chk_role_log_reason_not_blank` CHECK (CHAR_LENGTH(TRIM(`reason`)) > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='账号角色授权审计流水表';
 
+CREATE TABLE student_status_event (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    student_id BIGINT NOT NULL,
+    old_status TINYINT NOT NULL,
+    new_status TINYINT NOT NULL,
+    reason VARCHAR(255) NOT NULL,
+    operator_user_id BIGINT NOT NULL,
+    changed_at DATETIME(6) NOT NULL,
+
+    PRIMARY KEY (id),
+    KEY idx_student_status_event_history (student_id, changed_at, id),
+
+    CONSTRAINT fk_student_status_event_student
+        FOREIGN KEY (student_id) REFERENCES student (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_student_status_event_app_user
+        FOREIGN KEY (operator_user_id) REFERENCES app_user (id) ON DELETE RESTRICT,
+    CONSTRAINT chk_student_status_event_status_range
+        CHECK (old_status IN (1, 2, 3, 4) AND new_status IN (1, 2, 3, 4)),
+    CONSTRAINT chk_student_status_event_status_changed
+        CHECK (old_status <> new_status),
+    CONSTRAINT chk_student_status_event_reason_not_blank
+        CHECK (CHAR_LENGTH(TRIM(reason)) > 0)
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;
+
 CREATE TABLE `section_meeting` (
   `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '上课时段主键ID',
   `section_id` BIGINT NOT NULL COMMENT '所属教学班ID',

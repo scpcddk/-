@@ -20,9 +20,22 @@
         WHERE id = #{studentId}
     </select>
 
+    <select id="selectByIdForUpdate" resultType="com.example.studentcourse.student.Student">
+        SELECT id, student_no, name, major_id, entry_year, enrollment_status
+        FROM student
+        WHERE id = #{studentId}
+        FOR UPDATE
+    </select>
+
     <update id="updateName">
         UPDATE student
         SET name = #{name}
+        WHERE id = #{studentId}
+    </update>
+
+    <update id="updateEnrollmentStatus">
+        UPDATE student
+        SET enrollment_status = #{newStatus}
         WHERE id = #{studentId}
     </update>
 

@@ -11,5 +11,9 @@ public interface StudentMapper {
 
     Student selectById(@Param("studentId") Long studentId);
 
+    Student selectByIdForUpdate(@Param("studentId") Long studentId);
+
     int updateName(@Param("studentId") Long studentId, @Param("name") String name);
+
+    int updateEnrollmentStatus(@Param("studentId") Long studentId, @Param("newStatus") int newStatus);
 }

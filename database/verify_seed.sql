@@ -1,4 +1,4 @@
--- 预期：当前库是独立测试库，表数为 11
+-- 预期：当前库是独立测试库，表数为 12
 SELECT DATABASE() AS database_name, COUNT(*) AS table_count
 FROM information_schema.tables
 WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE';
