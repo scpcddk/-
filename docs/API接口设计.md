@@ -203,7 +203,8 @@ CHG-096 将本文件的候选接口按 §16.1 分版实施。接口章节和验�
 
 | 方法 | 路径 | 能力 | 访问角色 |
 |---|---|---|---|
-| POST | `/api/v1/auth/login` | 登录获得有效凭证 | 公开登录入口 |
+| GET | `/api/v1/auth/csrf` | 获取当前会话的 CSRF token | 公开 |
+| POST | `/api/v1/auth/login` | 登录并保存会话身份 | 公开登录入口，须通过 CSRF 校验 |
 | POST | `/api/v1/auth/logout` | 注销当前登录 | 已认证（认证机制允许时） |
 | GET | `/api/v1/me` | 当前登录身份 | 已认证 |
 | GET | `/api/v1/semesters` | 当前/历史学期列表 | 已认证 |
@@ -304,6 +305,8 @@ CHG-096 将本文件的候选接口按 §16.1 分版实施。接口章节和验�
 ## 3. 登录、身份与管理员基础数据接口
 
 ### 3.1 登录与当前身份
+
+**已实现的登录入口**。客户端先通过 `GET /api/v1/auth/csrf` 获取 `headerName` 和 `token`，再通过同一会话发送登录请求，并按返回的 `headerName` 附上 `token`。登录成功时更新 Session ID 并使旧 token 失效，后续写请求使用重新获取的 token。当前成功响应包含 `data.principal.userId`、`data.roles` 和 `data.activeRole`。管理路由按当前会话角色与数据库中的最新账号状态、角色授权鉴权。 [登录控制器](../src/main/java/com/example/studentcourse/account/AuthController.java) · [安全配置](../src/main/java/com/example/studentcourse/security/WebSecurityConfig.java)
 
 **`POST /api/v1/auth/login`**（示例候选）
 
